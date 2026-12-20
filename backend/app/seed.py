@@ -11,6 +11,30 @@ from .timeutil import utcnow
 
 DEMO_PASSWORD = "09062026"
 
+# Demo ESP32 boards: (uid, name, kind, ESP-NOW node_id, bed number, device key).
+# The keys match the firmware sketches. Replace them before real use.
+DEMO_DEVICES = (
+    ("bed-1", "Bed A1 button", "bed_button", 1, "A1", "demo-key-bed-1"),
+    ("wearable-1", "Wearable (Demo Patient)", "wearable", 5, "A1", "demo-key-wearable-1"),
+    ("gateway-1", "Nurse station gateway", "gateway", None, None, "demo-key-gateway-1"),
+)
+
+
+def ensure_demo_devices(db) -> int:
+    """Adds the demo devices that are missing (also on an already seeded database). Commits."""
+    from .routers.devices import hash_key
+
+    added = 0
+    for uid, name, kind, node_id, bed_number, key in DEMO_DEVICES:
+        if db.scalars(select(models.Device).where(models.Device.uid == uid)).first():
+            continue
+        bed = db.scalars(select(models.Bed).where(models.Bed.bed_number == bed_number)).first() if bed_number else None
+        db.add(models.Device(uid=uid, name=name, kind=kind, node_id=node_id, bed_id=bed.id if bed else None,
+                             key_hash=hash_key(key)))
+        added += 1
+    db.commit()
+    return added
+
 
 def run() -> None:
     Base.metadata.create_all(bind=engine)
@@ -27,6 +51,7 @@ def run() -> None:
             for user in demo_users:
                 user.hashed_password = hash_password(DEMO_PASSWORD)
             db.commit()
+            ensure_demo_devices(db)
             print("Demo data already exists. Demo account passwords updated.")
             return
 
@@ -97,22 +122,29 @@ def run() -> None:
             )
         )
         db.commit()
+        ensure_demo_devices(db)
         print("Demo data created. All demo accounts use the password:", DEMO_PASSWORD)
         print("  admin@ward.local   (admin)")
         print("  doctor@ward.local  (doctor)")
         print("  nurse@ward.local   (nurse)")
         print("  patient@ward.local (patient, admitted to bed A1)")
-        print("Demo device keys: demo-key-bed-1 ... demo-key-bed-6")
+        print("Demo bed keys: demo-key-bed-1 ... demo-key-bed-6")
+        print("Demo device keys: demo-key-bed-1 (bed-1), demo-key-wearable-1, demo-key-gateway-1")
     finally:
         db.close()
 
 
 def seed_if_empty() -> bool:
-    """Creates the demo data only if there is no admin user yet. Never resets passwords.
+    """Creates the demo data only if there is no admin user yet (else only adds missing demo
+    devices). Never resets passwords.
     Safe when several server instances start at once: a duplicate insert is rolled back."""
     db = SessionLocal()
     try:
         if db.scalars(select(models.User).where(models.User.email == "admin@ward.local")).first():
+            try:
+                ensure_demo_devices(db)
+            except IntegrityError:  # another instance added them first
+                db.rollback()
             return False
     finally:
         db.close()

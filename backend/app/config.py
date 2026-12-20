@@ -34,5 +34,15 @@ DATABASE_URL = normalize_database_url(os.getenv("DATABASE_URL", "sqlite:///./war
 # (for hosted demos where you cannot run `python -m app.seed` against the database).
 SEED_DEMO_DATA = os.getenv("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes")
 ESCALATION_SECONDS = int(os.getenv("ESCALATION_SECONDS", "60"))
+# A device counts as offline when no heartbeat (or alert) arrived for this long. Firmware beats every 30 s.
+DEVICE_OFFLINE_SECONDS = int(os.getenv("DEVICE_OFFLINE_SECONDS", "75"))
+
+# Supabase Realtime: live push to hosted dashboards (Vercel cannot keep a WebSocket open).
+# The server key publishes; the browser gets only the public anon key via /api/realtime/config.
+# Leave SUPABASE_URL empty to switch it off (local WebSocket only).
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
+SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY", "").strip()
+REALTIME_CHANNEL = os.getenv("REALTIME_CHANNEL", "ward-events").strip()
 # Local PC log (JSON Lines, one file per day) for inventory, bed and clinical changes. See app/local_log.py.
 LOCAL_LOG_DIR = os.getenv("LOCAL_LOG_DIR", str(Path(__file__).resolve().parents[1] / "logs"))

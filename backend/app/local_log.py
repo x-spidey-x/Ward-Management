@@ -35,6 +35,7 @@ CATEGORIES = {
                 "create_appointment", "appointment_status"},
     "alert": {"alert_created", "alert_repeat", "alert_acknowledged", "alert_resolved"},
     "user": {"register", "login", "create_user", "set_user_active"},
+    "device": {"device_online"},
 }
 
 

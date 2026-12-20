@@ -93,6 +93,20 @@
             <p class="muted">Loading emergency alerts...</p>
           </div>
         </section>
+
+        <!-- Live status of the ESP32 boards (heartbeat every 30 s) -->
+        <section class="card" id="device-panel" style="margin-bottom: 24px;">
+          <div class="section-heading">
+            <div>
+              <h2>Bedside Devices</h2>
+              <p class="helper-text">Live status of the emergency buttons, wearables and the nurse station gateway.</p>
+            </div>
+            <span class="tag" id="device-summary">Loading...</span>
+          </div>
+          <div id="devices">
+            <p class="muted">Loading devices...</p>
+          </div>
+        </section>
       </div>
 
       <!-- TAB 2: Ward Beds -->
@@ -196,6 +210,8 @@
   </div>
 
   <!-- JavaScript Files -->
+  <!-- Supabase Realtime client: live alerts and device status on the hosted (Vercel) site -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="js/common.js"></script>
   <script src="js/nurse.js"></script>
 

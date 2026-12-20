@@ -179,6 +179,29 @@ class Alert(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
+class Device(Base):
+    """An ESP32 board: bedside button, wearable or the ward gateway (Central Receiver).
+    It authenticates with X-Device-Key (stored here only as a SHA-256 hash) and reports its
+    status with heartbeats. Online/offline is worked out from last_seen when read."""
+
+    __tablename__ = "devices"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    uid: Mapped[str] = mapped_column(String(50), unique=True, index=True)  # e.g. bed-1, wearable-1, gateway-1
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20))  # bed_button | wearable | gateway
+    # ESP-NOW deviceId (struct_message.deviceId) so the gateway can forward alerts for this board.
+    node_id: Mapped[Optional[int]] = mapped_column(Integer, unique=True, nullable=True)
+    bed_id: Mapped[Optional[int]] = mapped_column(ForeignKey("beds.id"), nullable=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    fw_version: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    rssi: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    uptime_s: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    battery_pct: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_seen: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     id: Mapped[int] = mapped_column(primary_key=True)
