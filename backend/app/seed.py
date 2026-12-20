@@ -2,6 +2,7 @@
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from . import models
 from .database import Base, SessionLocal, engine
@@ -104,6 +105,22 @@ def run() -> None:
         print("Demo device keys: demo-key-bed-1 ... demo-key-bed-6")
     finally:
         db.close()
+
+
+def seed_if_empty() -> bool:
+    """Creates the demo data only if there is no admin user yet. Never resets passwords.
+    Safe when several server instances start at once: a duplicate insert is rolled back."""
+    db = SessionLocal()
+    try:
+        if db.scalars(select(models.User).where(models.User.email == "admin@ward.local")).first():
+            return False
+    finally:
+        db.close()
+    try:
+        run()
+        return True
+    except IntegrityError:  # another instance seeded first
+        return False
 
 
 if __name__ == "__main__":

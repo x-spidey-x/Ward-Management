@@ -5,10 +5,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from .config import SEED_DEMO_DATA
 from .database import Base, engine
 from .routers import admissions, alerts, appointments, auth, inventory, patients, prescriptions, reports, users, wards
 
 Base.metadata.create_all(bind=engine)
+
+if SEED_DEMO_DATA:
+    from .seed import seed_if_empty
+
+    seed_if_empty()
 
 app = FastAPI(title="Ward Management System (IDH/NIID)", version="0.1.0")
 

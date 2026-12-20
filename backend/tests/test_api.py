@@ -167,3 +167,31 @@ def test_local_log_survives_damaged_line_and_unwritable_folder(monkeypatch):
     os.makedirs(TEST_LOG_DIR, exist_ok=True)
     open(os.path.join(TEST_LOG_DIR, "file_not_dir"), "w").close()
     assert local_log.write_event("adjust_stock", "x") is False
+
+
+def test_database_url_always_uses_psycopg2_driver():
+    from app.config import normalize_database_url
+
+    host = "user.ref:pw@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+    for scheme in ("postgres", "postgresql", "postgresql+psycopg", "postgresql+psycopg2"):
+        assert normalize_database_url(f"{scheme}://{host}") == f"postgresql+psycopg2://{host}"
+    assert normalize_database_url(f"postgresql://{host}?sslmode=require&pgbouncer=true&supa=base-pooler.x") == (
+        f"postgresql+psycopg2://{host}?sslmode=require"
+    )
+    assert normalize_database_url(f"postgresql://{host}?pgbouncer=true") == f"postgresql+psycopg2://{host}"
+    assert normalize_database_url("sqlite:///./ward.db") == "sqlite:///./ward.db"
+
+
+def test_seed_if_empty_seeds_once_and_keeps_changed_passwords():
+    from app.seed import DEMO_PASSWORD, seed_if_empty
+
+    assert seed_if_empty() is True
+    with SessionLocal() as db:
+        admin = db.scalars(select(models.User).where(models.User.email == "admin@ward.local")).one()
+        assert verify_password(DEMO_PASSWORD, admin.hashed_password)
+        admin.hashed_password = hash_password("Changed@456")
+        db.commit()
+    assert seed_if_empty() is False
+    with SessionLocal() as db:
+        admin = db.scalars(select(models.User).where(models.User.email == "admin@ward.local")).one()
+        assert verify_password("Changed@456", admin.hashed_password)
