@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket,
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import local_log
 from ..config import ESCALATION_SECONDS
 from ..database import SessionLocal, get_db
 from ..deps import STAFF, require_roles
@@ -28,6 +29,7 @@ async def create_alert(db: Session, bed: Bed, source: str, notes: str = None, pa
     """Creates an alert (or re-sounds the existing open one) and pushes it to the nurse stations."""
     existing = db.scalars(select(Alert).where(Alert.bed_id == bed.id, Alert.status == "active")).first()
     if existing:
+        local_log.write_event("alert_repeat", f"alert {existing.id} bed {bed.id}", source=source)
         await manager.broadcast({"event": "alert_repeat", "alert": alert_to_dict(db, existing)})
         return existing, True
     adm = db.scalars(select(Admission).where(Admission.bed_id == bed.id, Admission.status == "admitted")).first()
@@ -40,6 +42,7 @@ async def create_alert(db: Session, bed: Bed, source: str, notes: str = None, pa
     )
     db.add(alert)
     db.commit()
+    local_log.write_event("alert_created", f"alert {alert.id} bed {bed.id}", source=source)
     await manager.broadcast({"event": "alert_created", "alert": alert_to_dict(db, alert)})
     return alert, False
 

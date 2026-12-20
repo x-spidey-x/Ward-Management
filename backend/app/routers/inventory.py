@@ -43,7 +43,7 @@ def create_item(data: InventoryIn, db: Session = Depends(get_db), user: User = D
     if item.quantity:
         db.add(StockMovement(item_id=item.id, change=item.quantity, reason="Opening stock", user_id=user.id))
     db.commit()
-    log_action(db, user.id, "create_item", item.name)
+    log_action(db, user.id, "create_item", item.name, item_id=item.id, quantity_after=item.quantity)
     return item_out(item)
 
 
@@ -60,7 +60,10 @@ def adjust_stock(
     item.quantity += data.change
     db.add(StockMovement(item_id=item.id, change=data.change, reason=data.reason, user_id=user.id))
     db.commit()
-    log_action(db, user.id, "adjust_stock", f"{item.name}: {data.change:+d} ({data.reason})")
+    log_action(
+        db, user.id, "adjust_stock", f"{item.name}: {data.change:+d} ({data.reason})",
+        item_id=item.id, change=data.change, quantity_after=item.quantity,
+    )
     return item_out(item)
 
 

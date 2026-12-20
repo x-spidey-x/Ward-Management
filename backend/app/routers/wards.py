@@ -103,5 +103,5 @@ def set_bed_status(
         raise HTTPException(status_code=404, detail="Bed not found")
     bed.status = data.status
     db.commit()
-    log_action(db, user.id, "set_bed_status", f"bed {bed_id} -> {data.status}")
+    log_action(db, user.id, "set_bed_status", f"bed {bed_id} -> {data.status}", bed_id=bed_id, status=data.status)
     return to_dict(bed, exclude=("device_key",))

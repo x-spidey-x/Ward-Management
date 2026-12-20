@@ -102,5 +102,10 @@ No shouting. No waiting. No missed calls. 🔔
 
 ---
 
-🌐 Website: https://ward-management-backend.vercel.app/app/
+🌐 Website: https://ward-management-backend.vercel.app/
 
+**Local PC log** 💾
+Every inventory, bed, admission, patient and alert change is also written to a file on the server PC,
+separate from the database: `backend/logs/ward_events-YYYY-MM-DD.jsonl` (one JSON line per event).
+Set `LOCAL_LOG_DIR` in `.env` to keep it somewhere else. Admins can read it at
+`GET /api/reports/local-log` and `GET /api/reports/local-log/{YYYY-MM-DD}?category=inventory|bed|patient|alert|user`.

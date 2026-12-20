@@ -75,4 +75,5 @@ def add_guardian(
     guardian = Guardian(patient_id=patient_id, **data.model_dump())
     db.add(guardian)
     db.commit()
+    log_action(db, user.id, "add_guardian", f"patient {patient_id} guardian {guardian.id}")
     return to_dict(guardian)

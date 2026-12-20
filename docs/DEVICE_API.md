@@ -23,6 +23,12 @@ Replies:
 
 1. Debounce the button and never lose a press (use an interrupt).
 2. Write every press to the SD card (time, bed, sent/not sent) before sending.
+   Implemented in each firmware folder's `SdLogger.h`: file `/alertlog.csv` on a FAT32 microSD card
+   (SPI: CS GPIO5, SCK GPIO18, MISO GPIO19, MOSI GPIO23), columns
+   `boot_id,uptime_ms,epoch_utc,device_id,event,seq,detail`. Events: `BOOT`, `PRESS` (written before
+   ESP-NOW and HTTP), `ESPNOW_SENT`, `HTTP_ACK`, `HTTP_FAIL`, `HTTP_REJECT`; the receiver logs
+   `RX_ALERT`, `FWD_ACK`, `FWD_FAIL`, `FWD_REJECT`, `MUTE`, `CLEAR`. `seq` is the ESP-NOW `msgCounter`.
+   `epoch_utc` is 0 until NTP sets the clock. A missing card never blocks an alert.
 3. Retry until ACK. Never give up silently.
 4. If the network is down, sound the local buzzer so staff nearby still know.
 5. On battery backup, keep sending alerts and warn when the battery is low.

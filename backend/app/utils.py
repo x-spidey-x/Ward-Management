@@ -4,14 +4,17 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import models
+from . import local_log, models
 
 
 def to_dict(obj, exclude=()) -> dict:
     return {c.name: getattr(obj, c.name) for c in obj.__table__.columns if c.name not in exclude}
 
 
-def log_action(db: Session, user_id: Optional[int], action: str, detail: str = "") -> None:
+def log_action(db: Session, user_id: Optional[int], action: str, detail: str = "", **extra) -> None:
+    """Audit trail: written to the local PC log file first, then to the AuditLog table.
+    `extra` fields (e.g. quantity_after) go to the local log file only."""
+    local_log.write_event(action, detail, user_id, **extra)
     db.add(models.AuditLog(user_id=user_id, action=action, detail=detail))
     db.commit()
 

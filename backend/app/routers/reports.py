@@ -1,13 +1,14 @@
 import csv
 import io
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import local_log
 from ..database import get_db
 from ..deps import STAFF, require_roles
 from ..models import Admission, Alert, Appointment, AuditLog, Bed, InventoryItem, Patient, User
@@ -108,3 +109,19 @@ def alerts_csv(
 def audit_log(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
     rows = db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(200)).all()
     return [to_dict(r) for r in rows]
+
+
+@router.get("/local-log")
+def local_log_days(user: User = Depends(require_roles("admin"))):
+    """Days that have a local PC log file, newest first, and the folder they are in."""
+    return {"folder": str(local_log.log_dir()), "days": local_log.available_days()}
+
+
+@router.get("/local-log/{day}")
+def local_log_events(day: str, category: str = "", user: User = Depends(require_roles("admin"))):
+    """One day's local PC log (category: inventory | bed | patient | alert | user | system)."""
+    try:
+        parsed = date.fromisoformat(day)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Use YYYY-MM-DD")
+    return list(local_log.read_events(parsed, category))
