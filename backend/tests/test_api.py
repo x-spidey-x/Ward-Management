@@ -195,3 +195,101 @@ def test_seed_if_empty_seeds_once_and_keeps_changed_passwords():
     with SessionLocal() as db:
         admin = db.scalars(select(models.User).where(models.User.email == "admin@ward.local")).one()
         assert verify_password("Changed@456", admin.hashed_password)
+
+
+def login_token(email):
+    return client.post("/api/auth/login", json={"email": email, "password": "09062026"}).json()["access_token"]
+
+
+def test_websocket_push_delivers_alert():
+    seed_demo_data()
+    token = login_token("nurse@ward.local")
+    with client.websocket_connect("/api/alerts/ws?token=" + token) as ws:
+        r = client.post("/api/alerts/device", headers={"X-Device-Key": "demo-key-bed-2"}, json={})
+        assert r.status_code == 200
+        msg = ws.receive_json()
+    assert msg["event"] == "alert_created"
+    assert msg["alert"]["id"] == r.json()["alert_id"]
+    assert isinstance(msg["alert"]["created_at"], str)
+
+
+def test_device_heartbeat_and_status_list():
+    seed_demo_data()
+    nurse = {"Authorization": "Bearer " + login_token("nurse@ward.local")}
+    devices = {d["uid"]: d for d in client.get("/api/devices", headers=nurse).json()}
+    assert set(devices) == {"bed-1", "wearable-1", "gateway-1"}
+    assert devices["wearable-1"]["online"] is False and devices["wearable-1"]["bed_number"] == "A1"
+    assert "key_hash" not in devices["bed-1"]
+
+    beat = {"rssi": -61, "uptime_s": 120, "fw_version": "wearable-2.0", "ip": "192.168.1.40", "battery_pct": 87}
+    r = client.post("/api/devices/heartbeat", headers={"X-Device-Key": "demo-key-wearable-1"}, json=beat)
+    assert r.status_code == 200 and r.json()["device"] == "wearable-1"
+    wearable = {d["uid"]: d for d in client.get("/api/devices", headers=nurse).json()}["wearable-1"]
+    assert wearable["online"] is True
+    assert (wearable["rssi"], wearable["fw_version"], wearable["battery_pct"]) == (-61, "wearable-2.0", 87)
+
+    assert client.post("/api/devices/heartbeat", headers={"X-Device-Key": "nope"}, json={}).status_code == 401
+    patient = {"Authorization": "Bearer " + login_token("patient@ward.local")}
+    assert client.get("/api/devices", headers=patient).status_code == 403
+
+
+def test_own_device_keys_and_gateway_forwarding():
+    seed_demo_data()
+    # The wearable's own key: alert on its bed (A1) with source "wearable".
+    r = client.post("/api/alerts/device", headers={"X-Device-Key": "demo-key-wearable-1"}, json={"source": "bedside_button"})
+    assert r.status_code == 200 and r.json()["duplicate"] is False
+    nurse = {"Authorization": "Bearer " + login_token("nurse@ward.local")}
+    alert = client.get("/api/alerts?status=open", headers=nurse).json()[0]
+    assert (alert["bed_number"], alert["source"]) == ("A1", "wearable")
+
+    gw = {"X-Device-Key": "demo-key-gateway-1"}
+    # The gateway forwards the bed button's alert (node 1, also bed A1): same open alert -> duplicate.
+    r = client.post("/api/alerts/device", headers=gw, json={"node_id": 1})
+    assert r.status_code == 200 and r.json()["duplicate"] is True
+    assert client.post("/api/alerts/device", headers=gw, json={}).status_code == 400
+    assert client.post("/api/alerts/device", headers=gw, json={"node_id": 9}).status_code == 403
+    gateway = {d["uid"]: d for d in client.get("/api/devices", headers=nurse).json()}["gateway-1"]
+    assert gateway["online"] is True  # a forwarded alert counts as a sign of life
+
+
+def test_realtime_notices_carry_no_patient_data(monkeypatch):
+    from app import config
+    from app.services import realtime
+
+    seed_demo_data()
+    nurse = {"Authorization": "Bearer " + login_token("nurse@ward.local")}
+    assert client.get("/api/realtime/config", headers=nurse).json() == {"enabled": False}
+
+    monkeypatch.setattr(config, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(config, "SUPABASE_ANON_KEY", "public-anon-key")
+    monkeypatch.setattr(config, "SUPABASE_SERVICE_KEY", "server-secret-key")
+    sent = []
+    monkeypatch.setattr(realtime, "_post", lambda event, payload: sent.append((event, payload)))
+
+    cfg = client.get("/api/realtime/config", headers=nurse).json()
+    assert cfg == {"enabled": True, "url": "https://example.supabase.co", "anon_key": "public-anon-key",
+                   "channel": "ward-events"}
+    assert "server-secret-key" not in str(cfg)
+
+    client.post("/api/alerts/device", headers={"X-Device-Key": "demo-key-bed-1"}, json={})
+    client.post("/api/devices/heartbeat", headers={"X-Device-Key": "demo-key-bed-1"}, json={"rssi": -50})
+    events = dict(sent)
+    assert set(events["alert_created"]["alert"]) == {"id", "status", "bed_id", "source"}
+    assert "Demo Patient" not in str(sent) and "Penicillin" not in str(sent)
+    assert events["device_status"]["device"]["uid"] == "bed-1"
+
+
+def test_realtime_publish_failure_does_not_break_alerts(monkeypatch):
+    from app import config
+    from app.services import realtime
+
+    seed_demo_data()
+    monkeypatch.setattr(config, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(config, "SUPABASE_SERVICE_KEY", "server-secret-key")
+
+    def broken(event, payload):
+        raise OSError("network down")
+
+    monkeypatch.setattr(realtime, "_post", broken)
+    r = client.post("/api/alerts/device", headers={"X-Device-Key": "demo-key-bed-3"}, json={})
+    assert r.status_code == 200 and r.json()["status"] == "received"

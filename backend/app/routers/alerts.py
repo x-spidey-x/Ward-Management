@@ -15,12 +15,13 @@ from .. import local_log
 from ..config import ESCALATION_SECONDS
 from ..database import SessionLocal, get_db
 from ..deps import STAFF, require_roles
-from ..models import Admission, Alert, Bed, User
+from ..models import Admission, Alert, Bed, Device, User
 from ..schemas import DeviceAlertIn, ManualAlertIn, ResolveIn
 from ..security import decode_token
 from ..timeutil import utcnow
 from ..utils import alert_to_dict, current_admission, log_action, patient_for_user
 from ..websocket_manager import manager
+from .devices import device_for_key, mark_seen
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
@@ -53,11 +54,31 @@ async def device_alert(
     x_device_key: str = Header(..., description="Secret key of the bed device"),
     db: Session = Depends(get_db),
 ):
-    """Called by the bedside button / wearable. No user login; the device key identifies the bed."""
-    bed = db.scalars(select(Bed).where(Bed.device_key == x_device_key)).first()
-    if bed is None:
-        raise HTTPException(status_code=401, detail="Unknown device key")
-    alert, duplicate = await create_alert(db, bed, data.source)
+    """Called by the bedside button / wearable / ward gateway. No user login.
+    The key is looked up in the device registry first; the gateway forwards with its own key
+    plus node_id (ESP-NOW deviceId). Old per-bed keys (Bed.device_key) still work."""
+    device = device_for_key(db, x_device_key)
+    if device is not None:
+        target = device
+        if device.kind == "gateway":
+            if data.node_id is None:
+                raise HTTPException(status_code=400, detail="Gateway alerts need node_id")
+            target = db.scalars(select(Device).where(Device.node_id == data.node_id)).first()
+            if target is None:
+                raise HTTPException(status_code=403, detail=f"Unknown node_id {data.node_id}")
+        if target.bed_id is None:
+            raise HTTPException(status_code=403, detail=f"Device {target.uid} is not assigned to a bed")
+        bed = db.get(Bed, target.bed_id)
+        source = "wearable" if target.kind == "wearable" else "bedside_button"
+        mark_seen(device)  # an alert also proves the sender is alive; create_alert commits
+    else:
+        bed = db.scalars(select(Bed).where(Bed.device_key == x_device_key)).first()
+        if bed is None:
+            raise HTTPException(status_code=401, detail="Unknown device key")
+        source = data.source
+    alert, duplicate = await create_alert(db, bed, source)
+    if duplicate and device is not None:
+        db.commit()  # keep last_seen; a new alert was already committed by create_alert
     return {"status": "received", "alert_id": alert.id, "duplicate": duplicate}
 
 

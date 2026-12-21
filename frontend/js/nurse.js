@@ -8,6 +8,8 @@ let alarmGeneration = 0;
 const alarmOscillators = new Set();
 let ws = null;
 let currentWard = null;
+let devices = new Map();     // uid -> device status (+ _seenAt, browser time of the last heartbeat)
+let realtimeLive = false;    // Supabase Realtime channel subscribed
 
 const NURSE_TABS = {
   alerts: {
@@ -198,29 +200,180 @@ function connectSocket() {
       handleError(error);
       return;
     }
-
-    if (data.alert && data.alert.id !== undefined && data.alert.id !== null) {
-      const alertId = String(data.alert.id);
-      if (data.event === "alert_created" || data.event === "alert_repeat") {
-        if (data.alert.status === "active") activeAlertIds.add(alertId);
-      } else if (data.event === "alert_updated") {
-        if (data.alert.status === "active") {
-          activeAlertIds.add(alertId);
-        } else {
-          activeAlertIds.delete(alertId);
-        }
-      }
-      syncAlarm();
-    }
-
-    loadAlerts();
-    loadBeds();
+    handleLiveEvent(data.event, data);
   };
 
   ws.onclose = () => {
     setConn("disconnected - retrying", false);
     setTimeout(connectSocket, 3000);
   };
+}
+
+// One handler for both live channels (local WebSocket and Supabase Realtime).
+// Supabase notices carry only alert id/status/bed and device status, never patient data:
+// the details are always fetched from our API with the nurse's login.
+function handleLiveEvent(event, data) {
+  if (event === "device_status" && data.device) {
+    devices.set(data.device.uid, { ...data.device, _seenAt: Date.now() });
+    renderDevices();
+    return;
+  }
+
+  if (data.alert && data.alert.id !== undefined && data.alert.id !== null) {
+    const alertId = String(data.alert.id);
+    if (event === "alert_created" || event === "alert_repeat") {
+      if (data.alert.status === "active") activeAlertIds.add(alertId);
+    } else if (event === "alert_updated") {
+      if (data.alert.status === "active") {
+        activeAlertIds.add(alertId);
+      } else {
+        activeAlertIds.delete(alertId);
+      }
+    }
+    syncAlarm();
+  }
+
+  loadAlerts();
+  loadBeds();
+}
+
+// Hosted site (Vercel): Supabase Realtime. Local server: the WebSocket.
+async function connectLive() {
+  let cfg = { enabled: false };
+  try {
+    cfg = await api("/realtime/config");
+  } catch (e) {
+    // Older server without the endpoint: use the WebSocket.
+  }
+  if (cfg.enabled && window.supabase) {
+    connectSupabase(cfg);
+  } else {
+    connectSocket();
+  }
+}
+
+function connectSupabase(cfg) {
+  const client = window.supabase.createClient(cfg.url, cfg.anon_key, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  client
+    .channel(cfg.channel)
+    .on("broadcast", { event: "*" }, (msg) => handleLiveEvent(msg.event, msg.payload || {}))
+    .subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        realtimeLive = true;
+        setConn("live", true);
+        // Catch up on anything sent while the channel was down.
+        loadAlerts();
+        loadBeds();
+        loadDevices();
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        realtimeLive = false;
+        setConn("reconnecting - polling", false);
+      }
+    });
+}
+
+// ==========================================
+// 3b. BEDSIDE DEVICES (ESP32 heartbeat status)
+// ==========================================
+async function loadDevices() {
+  try {
+    const list = await api("/devices");
+    const now = Date.now();
+    devices = new Map(list.map(d => [
+      d.uid,
+      { ...d, _seenAt: d.seconds_since_seen === null ? null : now - d.seconds_since_seen * 1000 }
+    ]));
+    renderDevices();
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+function deviceAge(d) {
+  return d._seenAt === null ? null : Math.max(0, Math.round((Date.now() - d._seenAt) / 1000));
+}
+
+function formatAge(seconds) {
+  if (seconds === null) return "Never";
+  if (seconds < 60) return seconds + " s ago";
+  if (seconds < 3600) return Math.floor(seconds / 60) + " min ago";
+  if (seconds < 86400) return Math.floor(seconds / 3600) + " h ago";
+  return Math.floor(seconds / 86400) + " d ago";
+}
+
+function formatUptime(seconds) {
+  if (seconds === null || seconds === undefined) return "-";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return h ? h + " h " + m + " min" : m + " min";
+}
+
+function signalLabel(rssi) {
+  if (rssi === null || rssi === undefined) return { text: "-", weak: false };
+  if (rssi >= -60) return { text: "Strong (" + rssi + " dBm)", weak: false };
+  if (rssi >= -70) return { text: "Good (" + rssi + " dBm)", weak: false };
+  if (rssi >= -80) return { text: "Fair (" + rssi + " dBm)", weak: false };
+  return { text: "Weak (" + rssi + " dBm)", weak: true };
+}
+
+const DEVICE_KINDS = { bed_button: "Bed button", wearable: "Wearable", gateway: "Gateway" };
+
+function renderDevices() {
+  const box = document.getElementById("devices");
+  const summary = document.getElementById("device-summary");
+  if (!box) return;
+  const list = [...devices.values()];
+
+  if (!list.length) {
+    box.innerHTML = `<div class="empty-state">No devices registered.</div>`;
+    if (summary) { summary.className = "tag"; summary.textContent = "No devices"; }
+    return;
+  }
+
+  let onlineCount = 0;
+  const rows = list.map(d => {
+    const age = deviceAge(d);
+    const online = age !== null && age <= d.offline_after_s;
+    if (online) onlineCount++;
+    const signal = signalLabel(d.rssi);
+    const battery = d.battery_pct === null || d.battery_pct === undefined ? "-" : d.battery_pct + " %";
+    return `
+      <tr>
+        <td>
+          <strong>${esc(d.name)}</strong><br>
+          <span class="muted">${esc(DEVICE_KINDS[d.kind] || d.kind)} · ${esc(d.uid)}</span>
+        </td>
+        <td>${d.bed_number ? "Bed " + esc(d.bed_number) : "-"}</td>
+        <td><span class="tag ${online ? "green" : "orange"}">${online ? "Online" : "Offline"}</span></td>
+        <td style="font-variant-numeric: tabular-nums;">${esc(formatAge(age))}</td>
+        <td style="font-variant-numeric: tabular-nums;">${signal.weak ? `<span class="tag orange">${esc(signal.text)}</span>` : esc(signal.text)}</td>
+        <td style="font-variant-numeric: tabular-nums;">${esc(battery)}</td>
+        <td style="font-variant-numeric: tabular-nums;">${esc(formatUptime(d.uptime_s))}</td>
+        <td><span class="muted">${esc(d.fw_version || "-")}</span></td>
+      </tr>
+    `;
+  }).join("");
+
+  box.innerHTML = `
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Device</th><th>Bed</th><th>Status</th><th>Last seen</th>
+            <th>Wi-Fi signal</th><th>Battery</th><th>Uptime</th><th>Firmware</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  `;
+  if (summary) {
+    const allOnline = onlineCount === list.length;
+    summary.className = "tag " + (allOnline ? "green" : "orange");
+    summary.textContent = onlineCount + " of " + list.length + " online";
+  }
 }
 
 // ==========================================
@@ -572,10 +725,18 @@ if (user) {
   loadAlerts();
   loadWards();
   loadLists();
-  connectSocket();
+  loadDevices();
+  connectLive();
 
-  setInterval(() => {
+  // Fallback polling: every 10 s, or every 30 s while Supabase Realtime is live.
+  const pollTick = () => {
     loadAlerts();
     loadBeds();
-  }, 10000);
+    loadDevices();
+    setTimeout(pollTick, realtimeLive ? 30000 : 10000);
+  };
+  setTimeout(pollTick, 10000);
+
+  // Ages ("12 s ago") and online/offline change with time even without new events.
+  setInterval(renderDevices, 5000);
 }

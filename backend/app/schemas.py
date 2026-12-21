@@ -139,6 +139,16 @@ class AdjustIn(BaseModel):
 
 class DeviceAlertIn(BaseModel):
     source: Literal["bedside_button", "wearable"] = "bedside_button"
+    # Only from the gateway: the ESP-NOW deviceId of the board whose alert it forwards.
+    node_id: Optional[int] = Field(default=None, ge=0, le=255)
+
+
+class DeviceHeartbeatIn(BaseModel):
+    rssi: Optional[int] = Field(default=None, ge=-127, le=0)
+    uptime_s: Optional[int] = Field(default=None, ge=0)
+    fw_version: Optional[str] = Field(default=None, max_length=40)
+    ip: Optional[str] = Field(default=None, max_length=45)
+    battery_pct: Optional[int] = Field(default=None, ge=0, le=100)
 
 
 class ManualAlertIn(BaseModel):

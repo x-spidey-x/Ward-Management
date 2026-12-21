@@ -7,7 +7,9 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import SEED_DEMO_DATA
 from .database import Base, engine
-from .routers import admissions, alerts, appointments, auth, inventory, patients, prescriptions, reports, users, wards
+from .routers import (
+    admissions, alerts, appointments, auth, devices, inventory, patients, prescriptions, realtime, reports, users, wards,
+)
 
 Base.metadata.create_all(bind=engine)
 
@@ -21,7 +23,9 @@ app = FastAPI(title="Ward Management System (IDH/NIID)", version="0.1.0")
 # Open CORS is for development only. Restrict allow_origins before real use.
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-for module in (auth, users, patients, wards, admissions, appointments, prescriptions, inventory, alerts, reports):
+for module in (
+    auth, users, patients, wards, admissions, appointments, prescriptions, inventory, alerts, devices, realtime, reports,
+):
     app.include_router(module.router, prefix="/api")
 
 
